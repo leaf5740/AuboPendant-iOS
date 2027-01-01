@@ -450,7 +450,9 @@ struct LanRobotScannerSheet: View {
                                             .foregroundColor(AuboTheme.brandOrange)
                                         Button {
                                             favoriteAliasTarget = ctrl
-                                            aliasInput = "\(ctrl.systemType == .arcs ? "ARCS" : "PE")-\(ctrl.ip.split(separator: ".").last ?? "")"
+                                            let prefix = ctrl.systemType == .arcs ? "ARCS" : "PE"
+                                            let lastOctet = ctrl.ip.components(separatedBy: ".").last ?? ctrl.ip
+                                            aliasInput = "\(prefix)-\(lastOctet)"
                                         } label: {
                                             Image(systemName: "star")
                                                 .font(.system(size: 12, weight: .semibold))
@@ -491,7 +493,8 @@ struct LanRobotScannerSheet: View {
                     Button("收藏") {
                         let ip = manualIP.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !ip.isEmpty else { return }
-                        manualAlias = "工位-\(ip.split(separator: ".").last ?? ip)"
+                        let lastOctet = ip.components(separatedBy: ".").last ?? ip
+                        manualAlias = "工位-\(lastOctet)"
                         showAddFavoriteAlert = true
                     }
                     .buttonStyle(AuboNeutralButtonStyle())
