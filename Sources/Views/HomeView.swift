@@ -5,6 +5,9 @@ struct HomeView: View {
 
     @State private var monitorTab: Int = 0 // 0: 监测, 1: 关节
     @State private var bottomTab: Int = 0  // 0: 变量, 1: 日志
+    @StateObject private var lanScanner = LanRobotScanner()
+    @State private var showLanScanner: Bool = false
+    @State private var showQRScanner: Bool = false
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
@@ -34,6 +37,34 @@ struct HomeView: View {
                 }
             }
             .padding(8)
+        }
+        .sheet(isPresented: $showLanScanner) {
+            LanRobotScannerSheet(
+                scanner: lanScanner,
+                onSelectIP: { ip in
+                    store.connectToDiscoveredController(ip: ip)
+                },
+                onScanQR: {
+                    showLanScanner = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        showQRScanner = true
+                    }
+                }
+            )
+        }
+        .sheet(isPresented: $showQRScanner) {
+            QRScannerSheet { scanned in
+                let pattern = #"(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})"#
+                let ip: String
+                if let range = scanned.range(of: pattern, options: .regularExpression) {
+                    ip = String(scanned[range])
+                } else {
+                    ip = scanned.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                if !ip.isEmpty {
+                    store.connectToDiscoveredController(ip: ip)
+                }
+            }
         }
     }
 
@@ -91,6 +122,24 @@ struct HomeView: View {
                 }
                 .buttonStyle(AuboPrimaryCapsuleButtonStyle())
             }
+
+            Button {
+                showLanScanner = true
+            } label: {
+                Image(systemName: "dot.radiowaves.left.and.right")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .buttonStyle(AuboSecondaryButtonStyle())
+            .accessibilityLabel("扫描局域网控制柜")
+
+            Button {
+                showQRScanner = true
+            } label: {
+                Image(systemName: "qrcode.viewfinder")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .buttonStyle(AuboSecondaryButtonStyle())
+            .accessibilityLabel("扫码连接控制柜")
 
             HStack(spacing: 4) {
                 Circle()

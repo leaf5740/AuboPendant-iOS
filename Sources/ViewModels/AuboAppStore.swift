@@ -97,16 +97,32 @@ final class AuboAppStore: ObservableObject {
         snapshot.isSimulation = enabled
         targetPose = snapshot.tcpPose
 
+        // Auto-switch default port between Mock (30000) and real ARCS JSON-RPC WebSocket (9012)
+        if !enabled && portText == "30000" {
+            portText = "9012"
+        } else if enabled && portText == "9012" {
+            portText = "30000"
+        }
+
         appendLog(
             RobotLogEntry(
                 level: .info,
                 source: "System",
                 message: enabled
                     ? "已切换至【仿真控制柜】模式 (MockRobotTransport)"
-                    : "已切换至【真实控制柜】模式 (ArcsTransport / Network)，请输入控制柜 IP 后点击连接"
+                    : "已切换至【真实控制柜】模式 (ARCS JSON-RPC ws://<IP>:9012)，可输入或扫描控制柜 IP 后连接"
             )
         )
-        showToast(enabled ? "已切换至仿真模式" : "已切换至真实控制柜模式")
+        showToast(enabled ? "已切换至仿真模式" : "已切换至真实控制柜模式 (端口 9012)")
+    }
+
+    func connectToDiscoveredController(ip: String) {
+        hostAddress = ip
+        if snapshot.isSimulation {
+            toggleSimulationMode(false)
+        }
+        portText = "9012"
+        connectController()
     }
 
     func connectController() {
