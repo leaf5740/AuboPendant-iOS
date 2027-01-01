@@ -1,0 +1,394 @@
+import Foundation
+import Darwin
+import Network
+import SwiftUI
+import UIKit
+
+struct DiscoveredRobotController: Identifiable, Equatable {
+    let id: String
+    let ip: String
+    let latencyMs: Int
+    let robotInfo: String
+    let isArcsHttpReady: Bool
+}
+
+enum LocalNetworkInspector {
+    /// Returns the device's active Wi-Fi (en0) or Ethernet IPv4 address using POSIX `getifaddrs`.
+    static func currentWiFiIPv4() -> String? {
+        var address: String?
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return nil }
+        defer { freeifaddrs(ifaddr) }
+
+        var fallbackIP: String?
+        var ptr: UnsafeMutablePointer<ifaddrs>? = firstAddr
+        while let current = ptr {
+            let flags = Int32(current.pointee.ifa_flags)
+            let isUp = (flags & IFF_UP) != 0
+            let isRunning = (flags & IFF_RUNNING) != 0
+            let isLoopback = (flags & IFF_LOOPBACK) != 0
+
+            if isUp && isRunning && !isLoopback,
+               let sa = current.pointee.ifa_addr,
+               sa.pointee.sa_family == UInt8(AF_INET) {
+                var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                if getnameinfo(
+                    sa,
+                    socklen_t(sa.pointee.sa_len),
+                    &hostname,
+                    socklen_t(hostname.count),
+                    nil,
+                    0,
+                    NI_NUMERICHOST
+                ) == 0 {
+                    let ip = String(cString: hostname)
+                    let name = String(cString: current.pointee.ifa_name)
+                    if name == "en0" {
+                        address = ip
+                        break
+                    } else if fallbackIP == nil {
+                        fallbackIP = ip
+                    }
+                }
+            }
+            ptr = current.pointee.ifa_next
+        }
+        return address ?? fallbackIP
+    }
+}
+
+/// Scans the local Wi-Fi `/24` subnet for real AUBO ARCS controllers
+/// by concurrently probing `/api/health` (official AuboStudio discovery endpoint)
+/// and port `9012` (ARCS JSON-RPC WebSocket).
+@MainActor
+final class LanRobotScanner: ObservableObject {
+    @Published var localIP: String = LocalNetworkInspector.currentWiFiIPv4() ?? "未连接 Wi-Fi"
+    @Published var subnetPrefix: String = ""
+    @Published var isScanning: Bool = false
+    @Published var progress: Double = 0
+    @Published var discoveredControllers: [DiscoveredRobotController] = []
+
+    private var scanTask: Task<Void, Never>?
+
+    init() {
+        if let ip = LocalNetworkInspector.currentWiFiIPv4() {
+            localIP = ip
+            subnetPrefix = ip.split(separator: ".").prefix(3).joined(separator: ".")
+        } else {
+            subnetPrefix = "192.168.1"
+        }
+    }
+
+    func startScan() {
+        stopScan()
+        if let ip = LocalNetworkInspector.currentWiFiIPv4() {
+            localIP = ip
+            if subnetPrefix.isEmpty {
+                subnetPrefix = ip.split(separator: ".").prefix(3).joined(separator: ".")
+            }
+        }
+        let prefix = subnetPrefix.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard prefix.split(separator: ".").count == 3 else { return }
+
+        discoveredControllers = []
+        isScanning = true
+        progress = 0
+
+        scanTask = Task { [weak self] in
+            guard let self else { return }
+            let hosts = (1...254).map { "\(prefix).\($0)" }
+            let total = Double(hosts.count)
+            var completed = 0.0
+
+            // Scan in batches of 32 concurrent probes for speed (~1.5-2.5s total) without exhausting sockets
+            let batchSize = 32
+            for batchStart in stride(from: 0, to: hosts.count, by: batchSize) {
+                if Task.isCancelled { break }
+                let batch = Array(hosts[batchStart..<min(batchStart + batchSize, hosts.count)])
+                let foundInBatch = await withTaskGroup(of: DiscoveredRobotController?.self) { group in
+                    for ip in batch {
+                        group.addTask {
+                            await Self.probeController(ip: ip)
+                        }
+                    }
+                    var results: [DiscoveredRobotController] = []
+                    for await res in group {
+                        if let controller = res {
+                            results.append(controller)
+                        }
+                    }
+                    return results
+                }
+
+                if Task.isCancelled { break }
+                completed += Double(batch.count)
+                self.progress = min(1.0, completed / total)
+                if !foundInBatch.isEmpty {
+                    for item in foundInBatch where !self.discoveredControllers.contains(where: { $0.ip == item.ip }) {
+                        self.discoveredControllers.append(item)
+                    }
+                    self.discoveredControllers.sort { $0.ip.localizedStandardCompare($1.ip) == .orderedAscending }
+                }
+            }
+            self.isScanning = false
+        }
+    }
+
+    func stopScan() {
+        scanTask?.cancel()
+        scanTask = nil
+        isScanning = false
+    }
+
+    private static func probeController(ip: String) async -> DiscoveredRobotController? {
+        let start = Date()
+
+        // 1. Probe official ARCS `/api/health` HTTP endpoint (same endpoint Android AuboStudio uses)
+        if let url = URL(string: "http://\(ip)/api/health") {
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 0.55
+            req.httpMethod = "GET"
+            let cfg = URLSessionConfiguration.ephemeral
+            cfg.timeoutIntervalForRequest = 0.55
+            cfg.timeoutIntervalForResource = 0.65
+            let session = URLSession(configuration: cfg)
+            defer { session.invalidateAndCancel() }
+            if let (_, response) = try? await session.data(for: req),
+               let http = response as? HTTPURLResponse,
+               (200...299).contains(http.statusCode) {
+                let ms = max(1, Int(Date().timeIntervalSince(start) * 1000))
+                return DiscoveredRobotController(
+                    id: ip,
+                    ip: ip,
+                    latencyMs: ms,
+                    robotInfo: "AUBO ARCS 控制柜 (HTTP /api/health + WS 9012)",
+                    isArcsHttpReady: true
+                )
+            }
+        }
+
+        // 2. Fallback: quick TCP probe on official ARCS JSON-RPC port 9012
+        let open9012 = await probeTCP(host: ip, port: 9012, timeoutSeconds: 0.42)
+        if open9012 {
+            let ms = max(1, Int(Date().timeIntervalSince(start) * 1000))
+            return DiscoveredRobotController(
+                id: ip,
+                ip: ip,
+                latencyMs: ms,
+                robotInfo: "AUBO ARCS 控制柜 (JSON-RPC 9012 在线)",
+                isArcsHttpReady: false
+            )
+        }
+        return nil
+    }
+
+    private static func probeTCP(host: String, port: UInt16, timeoutSeconds: Double) async -> Bool {
+        await withCheckedContinuation { continuation in
+            let queue = DispatchQueue(label: "com.local.aubopendant.probe.\(host)")
+            guard let nwPort = NWEndpoint.Port(rawValue: port) else {
+                continuation.resume(returning: false)
+                return
+            }
+            let conn = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: .tcp)
+            var finished = false
+            let lock = NSLock()
+
+            func finish(_ ok: Bool) {
+                lock.lock()
+                if finished {
+                    lock.unlock()
+                    return
+                }
+                finished = true
+                lock.unlock()
+                conn.cancel()
+                continuation.resume(returning: ok)
+            }
+
+            conn.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    finish(true)
+                case .failed, .cancelled:
+                    finish(false)
+                default:
+                    break
+                }
+            }
+            conn.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + timeoutSeconds) {
+                finish(false)
+            }
+        }
+    }
+}
+
+struct LanRobotScannerSheet: View {
+    @ObservedObject var scanner: LanRobotScanner
+    let onSelectIP: (String) -> Void
+    let onScanQR: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var manualIP: String = "192.168.1.100"
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 10) {
+                // Local subnet bar
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("本机 Wi-Fi IP: \(scanner.localIP)")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundColor(AuboTheme.textPrimary)
+                        HStack(spacing: 4) {
+                            Text("扫描网段:")
+                                .font(.system(size: 11))
+                                .foregroundColor(AuboTheme.textSecondary)
+                            TextField("192.168.1", text: $scanner.subnetPrefix)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 11, design: .monospaced))
+                                .frame(width: 96)
+                                .keyboardType(.numbersAndPunctuation)
+                            Text(".1–254")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundColor(AuboTheme.textSecondary)
+                        }
+                    }
+
+                    Spacer()
+
+                    Button {
+                        onScanQR()
+                    } label: {
+                        Label("扫码连接", systemImage: "qrcode.viewfinder")
+                    }
+                    .buttonStyle(AuboSecondaryButtonStyle())
+
+                    Button {
+                        if scanner.isScanning {
+                            scanner.stopScan()
+                        } else {
+                            scanner.startScan()
+                        }
+                    } label: {
+                        Label(scanner.isScanning ? "停止扫描" : "重新扫描", systemImage: scanner.isScanning ? "stop.fill" : "dot.radiowaves.left.and.right")
+                    }
+                    .buttonStyle(AuboPrimaryCapsuleButtonStyle())
+                }
+                .auboCard(padding: 10)
+
+                if scanner.isScanning {
+                    HStack(spacing: 8) {
+                        ProgressView(value: scanner.progress)
+                            .tint(AuboTheme.brandOrange)
+                        Text("\(Int(scanner.progress * 100))%")
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .foregroundColor(AuboTheme.brandOrange)
+                    }
+                    .padding(.horizontal, 4)
+                }
+
+                // Discovered robots list
+                if scanner.discoveredControllers.isEmpty {
+                    VStack(spacing: 8) {
+                        Image(systemName: scanner.isScanning ? "antenna.radiowaves.left.and.right" : "network.slash")
+                            .font(.system(size: 28))
+                            .foregroundColor(AuboTheme.brandOrange.opacity(0.75))
+                        Text(scanner.isScanning ? "正在扫描局域网内的遨博 ARCS 控制柜..." : "未在当前网段自动扫描到控制柜")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(AuboTheme.textPrimary)
+                        Text("请确认 iPhone 与控制柜连入同一局域网 Wi-Fi，或在下方直接输入控制柜 IP 连接。")
+                            .font(.system(size: 11))
+                            .foregroundColor(AuboTheme.textSecondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .auboCard(padding: 16)
+                } else {
+                    ScrollView {
+                        VStack(spacing: 6) {
+                            ForEach(scanner.discoveredControllers) { ctrl in
+                                Button {
+                                    UIPasteboard.general.string = ctrl.ip
+                                    onSelectIP(ctrl.ip)
+                                    dismiss()
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Circle()
+                                            .fill(AuboTheme.successGreen)
+                                            .frame(width: 9, height: 9)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(ctrl.ip)
+                                                .font(.system(size: 14, weight: .bold, design: .monospaced))
+                                                .foregroundColor(AuboTheme.textPrimary)
+                                            Text(ctrl.robotInfo)
+                                                .font(.system(size: 11))
+                                                .foregroundColor(AuboTheme.textSecondary)
+                                        }
+                                        Spacer()
+                                        Text("\(ctrl.latencyMs) ms")
+                                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                            .foregroundColor(AuboTheme.brandOrange)
+                                        Text("填入连接")
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundColor(.white)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 5)
+                                            .background(AuboTheme.brandOrange)
+                                            .clipShape(Capsule())
+                                    }
+                                    .padding(10)
+                                    .background(AuboTheme.surfaceWhite)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(AuboTheme.borderGray, lineWidth: 1))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+
+                // Quick manual IP bar
+                HStack(spacing: 8) {
+                    Text("手动指定 IP:")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(AuboTheme.textSecondary)
+                    TextField("例如 192.168.1.100", text: $manualIP)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12, design: .monospaced))
+                        .keyboardType(.numbersAndPunctuation)
+                    Button("使用此 IP") {
+                        let ip = manualIP.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !ip.isEmpty else { return }
+                        UIPasteboard.general.string = ip
+                        onSelectIP(ip)
+                        dismiss()
+                    }
+                    .buttonStyle(AuboSecondaryButtonStyle())
+                }
+                .auboCard(padding: 8)
+            }
+            .padding(10)
+            .background(AuboTheme.canvasBackground)
+            .navigationTitle("扫描局域网遨博控制柜")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭") {
+                        scanner.stopScan()
+                        dismiss()
+                    }
+                    .foregroundColor(AuboTheme.brandOrange)
+                }
+            }
+        }
+        .preferredColorScheme(.light)
+        .onAppear {
+            if scanner.discoveredControllers.isEmpty && !scanner.isScanning {
+                scanner.startScan()
+            }
+        }
+        .onDisappear {
+            scanner.stopScan()
+        }
+    }
+}

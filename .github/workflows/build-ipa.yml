@@ -1,0 +1,74 @@
+name: Build Unsigned AuboPendant-iOS IPA
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned Release .app
+        run: |
+          xcodebuild \
+            -project AuboPendant.xcodeproj \
+            -scheme AuboPendant \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build
+
+      - name: Package AuboPendant-iOS.ipa
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/AuboPendant.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Error: $APP_PATH not found!"
+            find build -maxdepth 5
+            exit 1
+          fi
+          rm -rf Payload AuboPendant-iOS.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -r -y AuboPendant-iOS.ipa Payload
+          ls -lh AuboPendant-iOS.ipa
+
+      - name: Upload AuboPendant-iOS.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AuboPendant-iOS-ipa
+          path: AuboPendant-iOS.ipa
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v0.32.1-build.${{ github.run_number }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" AuboPendant-iOS.ipa --clobber
+          else
+            gh release create "$TAG" AuboPendant-iOS.ipa \
+              --title "AuboPendant-iOS ${TAG}" \
+              --notes "由 GitHub Actions 自动编译的未签名原生 SwiftUI + SceneKit iOS 安装包（提交 \`${GITHUB_SHA::7}\`，不含任何官方前端 dist 资源）。直接下载下方 \`AuboPendant-iOS.ipa\` 后使用 Sideloadly / AltStore / SideStore / TrollStore 自签安装。" \
+              --latest
+          fi
