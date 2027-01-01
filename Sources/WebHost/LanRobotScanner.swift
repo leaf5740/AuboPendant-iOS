@@ -9,6 +9,7 @@ struct DiscoveredRobotController: Identifiable, Equatable {
     let ip: String
     let latencyMs: Int
     let robotInfo: String
+    let systemType: ControllerSystemType
     let isArcsHttpReady: Bool
 }
 
@@ -161,13 +162,14 @@ final class LanRobotScanner: ObservableObject {
                     id: ip,
                     ip: ip,
                     latencyMs: ms,
-                    robotInfo: "AUBO ARCS 控制柜 (HTTP /api/health + WS 9012)",
+                    robotInfo: "新系统 ARCS 控制柜 (HTTP /api/health + WS 9012)",
+                    systemType: .arcs,
                     isArcsHttpReady: true
                 )
             }
         }
 
-        // 2. Fallback: quick TCP probe on official ARCS JSON-RPC port 9012
+        // 2. Probe ARCS JSON-RPC WebSocket port 9012
         let open9012 = await probeTCP(host: ip, port: 9012, timeoutSeconds: 0.42)
         if open9012 {
             let ms = max(1, Int(Date().timeIntervalSince(start) * 1000))
@@ -175,7 +177,22 @@ final class LanRobotScanner: ObservableObject {
                 id: ip,
                 ip: ip,
                 latencyMs: ms,
-                robotInfo: "AUBO ARCS 控制柜 (JSON-RPC 9012 在线)",
+                robotInfo: "新系统 ARCS 控制柜 (JSON-RPC 9012 在线)",
+                systemType: .arcs,
+                isArcsHttpReady: false
+            )
+        }
+
+        // 3. Probe legacy AuboPE (V4.x / CB4) TCP port 8899
+        let open8899 = await probeTCP(host: ip, port: 8899, timeoutSeconds: 0.35)
+        if open8899 {
+            let ms = max(1, Int(Date().timeIntervalSince(start) * 1000))
+            return DiscoveredRobotController(
+                id: ip,
+                ip: ip,
+                latencyMs: ms,
+                robotInfo: "旧系统 AuboPE 控制柜 (TCP 8899 在线)",
+                systemType: .peLegacy,
                 isArcsHttpReady: false
             )
         }
@@ -226,6 +243,7 @@ final class LanRobotScanner: ObservableObject {
 struct LanRobotScannerSheet: View {
     @ObservedObject var scanner: LanRobotScanner
     let onSelectIP: (String) -> Void
+    var onSelectController: ((DiscoveredRobotController) -> Void)? = nil
     let onScanQR: () -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -309,17 +327,30 @@ struct LanRobotScannerSheet: View {
                             ForEach(scanner.discoveredControllers) { ctrl in
                                 Button {
                                     UIPasteboard.general.string = ctrl.ip
-                                    onSelectIP(ctrl.ip)
+                                    if let onSelectController {
+                                        onSelectController(ctrl)
+                                    } else {
+                                        onSelectIP(ctrl.ip)
+                                    }
                                     dismiss()
                                 } label: {
                                     HStack(spacing: 10) {
                                         Circle()
-                                            .fill(AuboTheme.successGreen)
+                                            .fill(ctrl.systemType == .arcs ? AuboTheme.successGreen : AuboTheme.warningBorder)
                                             .frame(width: 9, height: 9)
                                         VStack(alignment: .leading, spacing: 2) {
-                                            Text(ctrl.ip)
-                                                .font(.system(size: 14, weight: .bold, design: .monospaced))
-                                                .foregroundColor(AuboTheme.textPrimary)
+                                            HStack(spacing: 6) {
+                                                Text(ctrl.ip)
+                                                    .font(.system(size: 14, weight: .bold, design: .monospaced))
+                                                    .foregroundColor(AuboTheme.textPrimary)
+                                                Text(ctrl.systemType.shortLabel)
+                                                    .font(.system(size: 9.5, weight: .bold))
+                                                    .foregroundColor(ctrl.systemType == .arcs ? AuboTheme.brandOrange : AuboTheme.warningText)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
+                                                    .background(ctrl.systemType == .arcs ? AuboTheme.softOrangeBg : AuboTheme.warningBg)
+                                                    .clipShape(Capsule())
+                                            }
                                             Text(ctrl.robotInfo)
                                                 .font(.system(size: 11))
                                                 .foregroundColor(AuboTheme.textSecondary)

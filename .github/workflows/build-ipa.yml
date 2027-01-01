@@ -38,7 +38,7 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             clean build
 
-      - name: Package AuboPendant-iOS.ipa
+      - name: Package NativeOnly IPA
         run: |
           APP_PATH="build/Build/Products/Release-iphoneos/AuboPendant.app"
           if [ ! -d "$APP_PATH" ]; then
@@ -46,9 +46,23 @@ jobs:
             find build -maxdepth 5
             exit 1
           fi
-          rm -rf Payload AuboPendant-iOS.ipa
+          rm -rf Payload AuboPendant-iOS-NativeOnly.ipa
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
+          zip -r -y AuboPendant-iOS-NativeOnly.ipa Payload
+          ls -lh AuboPendant-iOS-NativeOnly.ipa
+
+      - name: Fetch AuboStudio web assets and package full 1:1 IPA
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/AuboPendant.app"
+          APK_URL="https://download.aubo-robotics.cn/android/aubostudio-app-0.10.3-rc.30+ba5aa9c.apk"
+          curl -fL --retry 3 --connect-timeout 30 "$APK_URL" -o aubostudio-android.apk
+          rm -rf apk_web_extract Payload AuboPendant-iOS.ipa
+          mkdir -p apk_web_extract Payload
+          unzip -q aubostudio-android.apk "assets/web/dist/*" -x "assets/web/dist/js/*-legacy*" -d apk_web_extract
+          cp -R "$APP_PATH" Payload/
+          mkdir -p Payload/AuboPendant.app/web
+          cp -R apk_web_extract/assets/web/dist Payload/AuboPendant.app/web/dist
           zip -r -y AuboPendant-iOS.ipa Payload
           ls -lh AuboPendant-iOS.ipa
 
@@ -56,7 +70,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: AuboPendant-iOS-ipa
-          path: AuboPendant-iOS.ipa
+          path: |
+            AuboPendant-iOS.ipa
+            AuboPendant-iOS-NativeOnly.ipa
           retention-days: 30
 
       - name: Publish GitHub Release
@@ -65,10 +81,10 @@ jobs:
         run: |
           TAG="v0.32.1-build.${{ github.run_number }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" AuboPendant-iOS.ipa --clobber
+            gh release upload "$TAG" AuboPendant-iOS.ipa AuboPendant-iOS-NativeOnly.ipa --clobber
           else
-            gh release create "$TAG" AuboPendant-iOS.ipa \
+            gh release create "$TAG" AuboPendant-iOS.ipa AuboPendant-iOS-NativeOnly.ipa \
               --title "AuboPendant-iOS ${TAG}" \
-              --notes "由 GitHub Actions 自动编译的未签名原生 SwiftUI + SceneKit iOS 安装包（提交 \`${GITHUB_SHA::7}\`，不含任何官方前端 dist 资源）。直接下载下方 \`AuboPendant-iOS.ipa\` 后使用 Sideloadly / AltStore / SideStore / TrollStore 自签安装。" \
+              --notes "由 GitHub Actions 自动编译的未签名 iOS 安装包（提交 \`${GITHUB_SHA::7}\`）：\n\n- **\`AuboPendant-iOS.ipa\`（完整 1:1 安卓同款版）**：打开即与官方安卓 AuboStudio 界面、图标、功能及 ARCS 真机控制一致，支持局域网自动扫描控制柜、扫码连接、缩放适配，并可一键切换离线原生 6 轴仿真器。\n- **\`AuboPendant-iOS-NativeOnly.ipa\`（纯原生轻量版）**：纯 SwiftUI + SceneKit 界面，支持全系列 22 款遨博机械臂、Mock 仿真、ARCS (9012) 真机 WebSocket 控机与旧系统 AuboPE (8899) 局域网探测。" \
               --latest
           fi

@@ -1,29 +1,45 @@
 # AuboPendant-iOS
 
 > **免责与非官方声明**
-> - 本项目为**个人自用、非官方**开源学习与工具工程，**未获得遨博机器人（AUBO Robotics）官方任何授权、认可或背书**。
-> - 遨博官方目前未提供 iOS 端示教器应用，本项目不代表官方产品，也不承诺与所有控制柜固件版本完全兼容。
-> - 本仓库代码及 GitHub Releases 构建产物**均不包含、不打包、不分发任何官方前端 `dist` 资源或官方 APK 内的前端文件**。
+> - 本项目为**个人自用、非官方**学习与工具工程，**未获得遨博机器人（AUBO Robotics）官方任何授权、认可或背书**。
+> - 遨博官方目前未提供 iOS 端示教器应用，本项目仅用于在 iPhone / iPad 上实现与安卓示教器一致的局域网示教体验及离线仿真调试。
 
-一款面向 iPhone / iPad（iOS 17.0+，强制横屏）的原生示教器 / 上位机客户端，视觉布局参考 ARCS v0.29 / AuboStudio v0.32 浅色界面风格，通过 GitHub Actions 云端自动编译未签名 `AuboPendant-iOS.ipa` 供自签安装。
+面向 iPhone / iPad（iOS 17.0+，强制横屏）的遨博机械臂移动端示教器项目，支持通过 GitHub Actions 云端自动构建未签名 `.ipa` 并发布到 **Releases** 供自签安装。
 
 ---
 
-## 核心特性与技术架构
+## 支持的机械臂型号与新旧控制系统
 
-- **原生 SwiftUI + SceneKit 界面**：
-  - 官方浅色三段式布局（顶部纯白状态栏、左侧橙色导航与程序控制栏、右侧圆角卡片主工作区）。
-  - 内置零外部模型文件的 **SceneKit 6 轴机械臂 3D 视图**，配合纯 Swift 正运动学与阻尼最小二乘数值雅可比逆解，实时随关节角与笛卡尔点动联动。
-  - 完整涵盖 **主页、编程、配置、移动（基础长按点动/步进/拖动示教）、I/O（数字/模拟/工具/联动/Modbus）** 五大一级模块。
-- **Mock 仿真 (`MockRobotTransport`)**：
-  - 默认内置 6 轴运动学实时模拟器，无实体机械臂时即可离线体验上电自检、安全校验码切换、长按点动、程序单步/连续运行、电气监测数据与日志刷新。
-- **ARCS WebSocket 真机通信 (`ArcsTransport`)**：
-  - 切换顶部「仿真 / 真实控制柜」开关后，可通过 Apple 原生 WebSocket 连接局域网 ARCS 控制柜 JSON-RPC 2.0 服务（默认 `9012` 端口，支持上电、释放抱闸、断电、关节/直线点动、调速、程序启停与 I/O 指令，并注释记录 `9013` / `30004` / `30003` / `30000` 端口说明）。
-- **WebHost 自动回退机制 (`Sources/WebHost/`)**：
-  - 工程包含 `LocalWebServer`、`OfficialWebPendantView`、`AuboIOSBridge`、`LanRobotScanner` 与 `QRScannerSheet` 等本地宿主与局域网扫描组件。
-  - 由于本仓库与云端 CI **不打包任何官方前端 `dist` 资源**，应用启动时若未在应用包内检测到 `web/dist/index.html`，将**自动回退并直接进入原生 SwiftUI + SceneKit 界面**。
-- **GitHub Actions 云端构建未签名 IPA**：
-  - 推送至 `main` 分支或手动触发工作流，即可在 `macos-latest` 云端环境通过 XcodeGen 生成工程并无签名编译 `Release` 版本，打包为 `AuboPendant-iOS.ipa` 上传至 Artifacts 并自动发布到 **Releases**。
+### 1. 全系列机械臂型号（22 款）
+
+| 系列 | 支持型号 | 负载范围 | 臂展范围 | 控制系统支持 |
+| :--- | :--- | :--- | :--- | :--- |
+| **i 系列（经典协作）** | `AUBO-i3`, `i5`, `i7`, `i10`, `i12`, `i16`, `i20` | 3 – 20 kg | 625 – 1650 mm | 新系统 **ARCS** / 旧系统 **PE** |
+| **iS 系列（工业重载）** | `AUBO-iS5`, `iS7`, `iS10`, `iS20`, `iS35` | 5 – 35 kg | 886 – 1700 mm | 新系统 **ARCS** |
+| **C 系列（轻量化）** | `AUBO-C3`, `C5` | 3 – 5 kg | 625 – 886 mm | 新系统 **ARCS** |
+| **E 系列（科教智研）** | `AUBO-E3`, `E5`, `E10` | 3 – 10 kg | 625 – 1350 mm | 新系统 **ARCS** |
+| **S 系列（行业高性能）** | `AUBO-S3`, `S5`, `S10`, `S20`, `S30` | 3 – 30 kg | 625 – 1700 mm | 新系统 **ARCS** |
+
+### 2. 新系统（ARCS）与旧系统（AuboPE）说明
+
+- **新系统 ARCS（v0.29 / v0.32+，端口 `9012` / `9013` / `30003`）**：
+  - 与官方安卓 `AuboStudio for Android` 一致，通过局域网 WebSocket（`ws://<IP>:9012` JSON-RPC 2.0 + `9013` RTDE）完整支持上电、释放抱闸、断电、长按点动、步进、拖动示教、调速、程序运行/暂停/停止/步进、I/O 控制、配置与日志监控。
+- **旧系统 AuboPE（V4.x / CB4 控制柜，端口 `8899`）**：
+  - 官方安卓端 AuboStudio 仅支持新系统 ARCS，不兼容旧系统 `8899` 接口。
+  - 本 iOS 端在局域网扫描器与传输层（`PeLegacyTransport`）中额外提供对旧系统 `8899` 控制柜的自动识别与 TCP 连通性诊断；如需与安卓端完全一致的无线全功能示教，建议按官方指南将控制柜升级至 **ARCS** 新系统。
+
+---
+
+## 核心特性与双模式架构
+
+- **安卓 1:1 完整模式 (`Sources/WebHost/`)**：
+  - 通过原生 Swift `LocalWebServer`（`127.0.0.1`）+ `WKWebView` + 完整 iOS `auboJsBridge`（局域网自动扫描控制柜、相机扫码连接、剪贴板、实时 Wi-Fi 监测、TTS 语音播报、文件/日志分享导出、iPhone 缩放适配与防误触长按补丁），在包含前端资源时提供与官方安卓端一致的完整界面与真机控机能力。
+  - 当应用包内未放置 `web/dist` 时自动回退至原生 SwiftUI 界面。
+- **原生 SwiftUI + SceneKit 模式 (`Sources/Views/` & `Sources/Scene3D/`)**：
+  - 严格还原官方浅色橙白三段式界面，内置零外部模型文件的 SceneKit 6 轴机械臂（含正运动学与阻尼最小二乘数值雅可比逆解）。
+  - **Mock 仿真 (`MockRobotTransport`)**：无需实体机械臂即可离线体验全流程操作。
+  - **ARCS WebSocket 真机 (`ArcsTransport`)**：完整接入 `9012` JSON-RPC 2.0 实时轮询与控机指令。
+  - **双系统局域网扫描 (`LanRobotScanner`)**：自动读取 iPhone Wi-Fi 网段，并发探测 `/api/health`、`9012`（ARCS 新系统）与 `8899`（PE 旧系统）。
 
 ---
 
@@ -33,31 +49,20 @@
 - **Xcode Target / Scheme**：`AuboPendant`
 - **Bundle ID**：`com.local.aubopendant`
 - **最低系统**：iOS 17.0（支持 iPhone / iPad，强制横屏 Landscape Left / Right）
-- **开发方式**：XcodeGen (`project.yml`) + GitHub Actions 云端构建（无需本地 Mac）
 
 ---
 
 ## 下载未签名 IPA 与自签安装
 
-### 1. 下载 `AuboPendant-iOS.ipa`
-- **方式 A（推荐）**：打开本仓库右侧 **Releases** 页面，直接下载最新版本的 `AuboPendant-iOS.ipa`（无需解压）。
-- **方式 B**：进入顶部 **Actions** -> 选择最近一次成功运行的 **Build Unsigned AuboPendant-iOS IPA** -> 在页面底部 **Artifacts** 下载 `AuboPendant-iOS-ipa` 并解压。
+### 1. 从 Releases 下载安装包
+打开本仓库右侧 **Releases** 页面，按需选择：
+- **`AuboPendant-iOS.ipa`**（推荐）：与安卓端界面、图标及 ARCS 真机功能 1:1 一致的完整版（右下角悬浮球可一键切换缩放或进入离线原生模拟器）。
+- **`AuboPendant-iOS-NativeOnly.ipa`**：纯原生 SwiftUI + SceneKit 轻量版（约 1.2 MB）。
 
 ### 2. 自签安装到 iPhone
-1. 使用 **Sideloadly**、**AltStore**、**SideStore**（或支持设备上的 **TrollStore**）导入下载好的未签名 `AuboPendant-iOS.ipa`。
-2. 完成签名并安装到 iPhone / iPad；若使用个人 Apple ID 免费签名，首次打开前需前往系统「设置 -> 通用 -> VPN 与设备管理」信任开发者证书。
-3. 首次连接局域网内的控制柜时，请在弹窗中允许「本地网络」访问权限。
-
-### 3. 本地开发与推送触发构建
-在项目根目录打开终端执行：
-
-```bash
-git add .
-git commit -m "your change"
-git push origin main
-```
-
-推送后 GitHub Actions 将自动编译并发布新版 `AuboPendant-iOS.ipa` 到 **Releases**；也可在 GitHub 仓库的 **Actions** 页面点击 **Run workflow** 手动触发。
+1. 使用 **Sideloadly**、**AltStore**、**SideStore**（或支持设备上的 **TrollStore**）导入 `.ipa` 并安装。
+2. 若使用个人 Apple ID 免费签名，首次打开前请前往「设置 -> 通用 -> VPN 与设备管理」信任开发者证书。
+3. 首次连接局域网控制柜或使用扫码功能时，请允许「本地网络」与「相机」权限。
 
 ---
 

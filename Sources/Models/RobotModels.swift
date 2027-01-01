@@ -20,26 +20,121 @@ enum PrimaryTab: String, CaseIterable, Identifiable {
     }
 }
 
-enum RobotArmModel: String, CaseIterable, Identifiable {
-    case auboI5 = "AUBO-i5"
-    case auboI10 = "AUBO-i10"
-    case auboC5 = "AUBO-C5"
-    case auboE5 = "AUBO-E5"
+enum RobotSeries: String, CaseIterable, Identifiable {
+    case iSeries = "i 系列 (经典协作)"
+    case iSSeries = "iS 系列 (工业重载)"
+    case cSeries = "C 系列 (轻量化)"
+    case eSeries = "E 系列 (科教智研)"
+    case sSeries = "S 系列 (行业高性能)"
+
+    var id: String { rawValue }
+}
+
+enum ControllerSystemType: String, CaseIterable, Identifiable {
+    case simulation = "仿真 (Mock)"
+    case arcs = "新系统 ARCS (9012)"
+    case peLegacy = "旧系统 AuboPE (8899)"
 
     var id: String { rawValue }
 
+    var shortLabel: String {
+        switch self {
+        case .simulation: return "仿真: 开"
+        case .arcs: return "ARCS 新系统"
+        case .peLegacy: return "PE 旧系统"
+        }
+    }
+
+    var defaultPort: Int {
+        switch self {
+        case .simulation: return 30000
+        case .arcs: return 9012
+        case .peLegacy: return 8899
+        }
+    }
+}
+
+enum RobotArmModel: String, CaseIterable, Identifiable {
+    // i 系列（支持旧系统 PE 与新系统 ARCS）
+    case auboI3 = "AUBO-i3"
+    case auboI5 = "AUBO-i5"
+    case auboI7 = "AUBO-i7"
+    case auboI10 = "AUBO-i10"
+    case auboI12 = "AUBO-i12"
+    case auboI16 = "AUBO-i16"
+    case auboI20 = "AUBO-i20"
+
+    // iS 系列（新系统 ARCS 为主）
+    case auboIS5 = "AUBO-iS5"
+    case auboIS7 = "AUBO-iS7"
+    case auboIS10 = "AUBO-iS10"
+    case auboIS20 = "AUBO-iS20"
+    case auboIS35 = "AUBO-iS35"
+
+    // C 系列
+    case auboC3 = "AUBO-C3"
+    case auboC5 = "AUBO-C5"
+
+    // E 系列
+    case auboE3 = "AUBO-E3"
+    case auboE5 = "AUBO-E5"
+    case auboE10 = "AUBO-E10"
+
+    // S 系列
+    case auboS3 = "AUBO-S3"
+    case auboS5 = "AUBO-S5"
+    case auboS10 = "AUBO-S10"
+    case auboS20 = "AUBO-S20"
+    case auboS30 = "AUBO-S30"
+
+    var id: String { rawValue }
+
+    var series: RobotSeries {
+        switch self {
+        case .auboI3, .auboI5, .auboI7, .auboI10, .auboI12, .auboI16, .auboI20: return .iSeries
+        case .auboIS5, .auboIS7, .auboIS10, .auboIS20, .auboIS35: return .iSSeries
+        case .auboC3, .auboC5: return .cSeries
+        case .auboE3, .auboE5, .auboE10: return .eSeries
+        case .auboS3, .auboS5, .auboS10, .auboS20, .auboS30: return .sSeries
+        }
+    }
+
     var payloadKg: Double {
         switch self {
-        case .auboI5, .auboC5, .auboE5: return 5.0
-        case .auboI10: return 10.0
+        case .auboI3, .auboC3, .auboE3, .auboS3: return 3.0
+        case .auboI5, .auboIS5, .auboC5, .auboE5, .auboS5: return 5.0
+        case .auboI7, .auboIS7: return 7.0
+        case .auboI10, .auboIS10, .auboE10, .auboS10: return 10.0
+        case .auboI12: return 12.0
+        case .auboI16: return 16.0
+        case .auboI20, .auboIS20, .auboS20: return 20.0
+        case .auboS30: return 30.0
+        case .auboIS35: return 35.0
         }
     }
 
     var reachMM: Int {
         switch self {
-        case .auboI5, .auboC5, .auboE5: return 886
-        case .auboI10: return 1350
+        case .auboI3, .auboC3, .auboE3, .auboS3: return 625
+        case .auboI5, .auboIS5, .auboC5, .auboE5, .auboS5: return 886
+        case .auboI7, .auboIS7: return 886
+        case .auboI10, .auboIS10, .auboE10, .auboS10: return 1350
+        case .auboI12: return 1200
+        case .auboI16: return 967
+        case .auboI20, .auboIS20, .auboS20: return 1650
+        case .auboS30, .auboIS35: return 1700
         }
+    }
+
+    var supportedSystemsLabel: String {
+        switch series {
+        case .iSeries: return "ARCS / PE"
+        default: return "ARCS"
+        }
+    }
+
+    static func models(in series: RobotSeries) -> [RobotArmModel] {
+        allCases.filter { $0.series == series }
     }
 }
 

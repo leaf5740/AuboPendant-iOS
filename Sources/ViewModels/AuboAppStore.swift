@@ -15,6 +15,7 @@ final class AuboAppStore: ObservableObject {
     // Navigation & Global Shell
     @Published var selectedTab: PrimaryTab = .home
     @Published var selectedRobotModel: RobotArmModel = .auboI5
+    @Published var controllerSystem: ControllerSystemType = .simulation
     @Published var controllerTime: Date = Date()
     @Published var isScreenLocked: Bool = false
     @Published var activeSystemSheet: SystemModalSheet?
@@ -65,6 +66,7 @@ final class AuboAppStore: ObservableObject {
     // Transports
     private let mockTransport = MockRobotTransport()
     private let arcsTransport = ArcsTransport()
+    private let peLegacyTransport = PeLegacyTransport()
     private var activeTransport: RobotTransport
     private var clockTimer: Timer?
     private var toastTask: Task<Void, Never>?
@@ -86,42 +88,47 @@ final class AuboAppStore: ObservableObject {
     // MARK: - Transport Switching & Connection
 
     func toggleSimulationMode(_ enabled: Bool) {
-        guard enabled != snapshot.isSimulation else { return }
+        selectControllerSystem(enabled ? .simulation : .arcs)
+    }
+
+    func selectControllerSystem(_ system: ControllerSystemType) {
+        guard system != controllerSystem else { return }
         activeTransport.disconnect()
         activeTransport.onSnapshot = nil
         activeTransport.onLog = nil
 
-        activeTransport = enabled ? mockTransport : arcsTransport
+        controllerSystem = system
+        switch system {
+        case .simulation:
+            activeTransport = mockTransport
+            portText = "30000"
+        case .arcs:
+            activeTransport = arcsTransport
+            portText = "9012"
+        case .peLegacy:
+            activeTransport = peLegacyTransport
+            portText = "8899"
+        }
+
         bindTransport(activeTransport)
         snapshot = activeTransport.readState()
-        snapshot.isSimulation = enabled
+        snapshot.isSimulation = (system == .simulation)
         targetPose = snapshot.tcpPose
-
-        // Auto-switch default port between Mock (30000) and real ARCS JSON-RPC WebSocket (9012)
-        if !enabled && portText == "30000" {
-            portText = "9012"
-        } else if enabled && portText == "9012" {
-            portText = "30000"
-        }
 
         appendLog(
             RobotLogEntry(
                 level: .info,
                 source: "System",
-                message: enabled
-                    ? "已切换至【仿真控制柜】模式 (MockRobotTransport)"
-                    : "已切换至【真实控制柜】模式 (ARCS JSON-RPC ws://<IP>:9012)，可输入或扫描控制柜 IP 后连接"
+                message: "控制系统已切换为【\(system.rawValue)】"
             )
         )
-        showToast(enabled ? "已切换至仿真模式" : "已切换至真实控制柜模式 (端口 9012)")
+        showToast("已切换至 \(system.rawValue)")
     }
 
-    func connectToDiscoveredController(ip: String) {
+    func connectToDiscoveredController(ip: String, system: ControllerSystemType = .arcs) {
         hostAddress = ip
-        if snapshot.isSimulation {
-            toggleSimulationMode(false)
-        }
-        portText = "9012"
+        selectControllerSystem(system)
+        portText = "\(system.defaultPort)"
         connectController()
     }
 

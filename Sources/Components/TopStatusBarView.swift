@@ -14,17 +14,21 @@ struct TopStatusBarView: View {
             // Left & center scrollable group so narrower iPhones never truncate status badges
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    // 1. Robot Arm Name Dropdown
+                    // 1. Robot Arm Name Dropdown (All 22 official AUBO models grouped by series)
                     Menu {
-                        ForEach(RobotArmModel.allCases) { model in
-                            Button {
-                                store.selectedRobotModel = model
-                                store.showToast("当前机械臂型号: \(model.rawValue)")
-                            } label: {
-                                Label(
-                                    "\(model.rawValue) (\(Int(model.payloadKg))kg / \(model.reachMM)mm)",
-                                    systemImage: store.selectedRobotModel == model ? "checkmark" : "cpu"
-                                )
+                        ForEach(RobotSeries.allCases) { series in
+                            Section(series.rawValue) {
+                                ForEach(RobotArmModel.models(in: series)) { model in
+                                    Button {
+                                        store.selectedRobotModel = model
+                                        store.showToast("\(model.rawValue) · \(Int(model.payloadKg))kg / \(model.reachMM)mm (\(model.supportedSystemsLabel))")
+                                    } label: {
+                                        Label(
+                                            "\(model.rawValue) (\(Int(model.payloadKg))kg · \(model.reachMM)mm · \(model.supportedSystemsLabel))",
+                                            systemImage: store.selectedRobotModel == model ? "checkmark" : "cpu"
+                                        )
+                                    }
+                                }
                             }
                         }
                     } label: {
@@ -49,31 +53,35 @@ struct TopStatusBarView: View {
                         )
                     }
 
-                    // 2. Simulation Switch (changes color when ON)
-                    Button {
-                        store.toggleSimulationMode(!store.snapshot.isSimulation)
+                    // 2. Controller System Switch: 仿真 / ARCS 新系统 (9012) / AuboPE 旧系统 (8899)
+                    Menu {
+                        ForEach(ControllerSystemType.allCases) { sys in
+                            Button {
+                                store.selectControllerSystem(sys)
+                            } label: {
+                                Label(sys.rawValue, systemImage: store.controllerSystem == sys ? "checkmark" : "server.rack")
+                            }
+                        }
                     } label: {
                         HStack(spacing: 4) {
                             Circle()
-                                .fill(store.snapshot.isSimulation ? AuboTheme.simulationBlue : AuboTheme.textMuted)
+                                .fill(systemBadgeColor(store.controllerSystem))
                                 .frame(width: 7, height: 7)
-                            Text(store.snapshot.isSimulation ? "仿真: 开" : "真实控制柜")
+                            Text(store.controllerSystem.shortLabel)
                                 .font(.system(size: 11, weight: .semibold))
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 8, weight: .semibold))
                         }
-                        .foregroundColor(store.snapshot.isSimulation ? AuboTheme.simulationBlue : AuboTheme.textSecondary)
+                        .foregroundColor(systemBadgeColor(store.controllerSystem))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 5)
-                        .background(store.snapshot.isSimulation ? AuboTheme.simulationBg : AuboTheme.canvasBackground)
+                        .background(systemBadgeColor(store.controllerSystem).opacity(0.12))
                         .clipShape(Capsule())
                         .overlay(
                             Capsule()
-                                .stroke(
-                                    store.snapshot.isSimulation ? AuboTheme.simulationBlue.opacity(0.6) : AuboTheme.borderGray,
-                                    lineWidth: 1
-                                )
+                                .stroke(systemBadgeColor(store.controllerSystem).opacity(0.55), lineWidth: 1)
                         )
                     }
-                    .buttonStyle(.plain)
 
                     // 3. Operation Mode Dropdown
                     Menu {
@@ -186,6 +194,14 @@ struct TopStatusBarView: View {
         .padding(.vertical, 4)
         .background(bgColor)
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+
+    private func systemBadgeColor(_ sys: ControllerSystemType) -> Color {
+        switch sys {
+        case .simulation: return AuboTheme.simulationBlue
+        case .arcs: return AuboTheme.brandOrange
+        case .peLegacy: return AuboTheme.warningText
+        }
     }
 
     private func robotModeColor(_ mode: RobotMode) -> Color {

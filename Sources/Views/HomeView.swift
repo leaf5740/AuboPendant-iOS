@@ -42,7 +42,10 @@ struct HomeView: View {
             LanRobotScannerSheet(
                 scanner: lanScanner,
                 onSelectIP: { ip in
-                    store.connectToDiscoveredController(ip: ip)
+                    store.connectToDiscoveredController(ip: ip, system: .arcs)
+                },
+                onSelectController: { ctrl in
+                    store.connectToDiscoveredController(ip: ctrl.ip, system: ctrl.systemType)
                 },
                 onScanQR: {
                     showLanScanner = false
