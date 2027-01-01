@@ -16,7 +16,11 @@ struct OfficialWebPendantView: View {
     @State private var showLanScannerSheet: Bool = false
     @State private var showQRScannerSheet: Bool = false
     @State private var pendingQRCallback: ((String) -> Void)?
-    @State private var zoomScale: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 1.0 : 0.78
+    @AppStorage("aubo_official_web_zoom_scale") private var storedZoomScale: Double = UIDevice.current.userInterfaceIdiom == .pad ? 1.0 : 0.78
+
+    private var zoomScale: CGFloat {
+        CGFloat(storedZoomScale)
+    }
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -74,18 +78,25 @@ struct OfficialWebPendantView: View {
                 .padding(.bottom, 8)
         }
         .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = true
             wireBridgeCallbacks()
             hostController.startServer()
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
+                UIApplication.shared.isIdleTimerDisabled = true
                 hostController.ensureRunning()
+            } else {
+                // Safety: immediately release any held web jog buttons on phone call / swipe home / lock
+                UIApplication.shared.isIdleTimerDisabled = false
+                hostController.forceReleaseWebJogButtons()
             }
         }
         .sheet(isPresented: $showLanScannerSheet) {
             LanRobotScannerSheet(
                 scanner: lanScanner,
                 onSelectIP: { ip in
+                    SavedControllerStore.shared.recordConnection(ip: ip, port: 9012, systemType: .arcs)
                     hostController.pendingIPToFill = ip
                 },
                 onScanQR: {
@@ -158,15 +169,15 @@ struct OfficialWebPendantView: View {
                     }
                     .buttonStyle(.plain)
 
-                    ForEach([0.65, 0.78, 0.90, 1.0] as [CGFloat], id: \.self) { scale in
+                    ForEach([0.65, 0.78, 0.90, 1.0] as [Double], id: \.self) { scale in
                         Button("\(Int(scale * 100))%") {
-                            zoomScale = scale
+                            storedZoomScale = scale
                         }
-                        .font(.system(size: 10, weight: abs(zoomScale - scale) < 0.01 ? .bold : .medium))
-                        .foregroundColor(abs(zoomScale - scale) < 0.01 ? .white : AuboTheme.textPrimary)
+                        .font(.system(size: 10, weight: abs(storedZoomScale - scale) < 0.01 ? .bold : .medium))
+                        .foregroundColor(abs(storedZoomScale - scale) < 0.01 ? .white : AuboTheme.textPrimary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 4)
-                        .background(abs(zoomScale - scale) < 0.01 ? AuboTheme.brandOrange : AuboTheme.canvasBackground)
+                        .background(abs(storedZoomScale - scale) < 0.01 ? AuboTheme.brandOrange : AuboTheme.canvasBackground)
                         .clipShape(Capsule())
                         .buttonStyle(.plain)
                     }
@@ -268,6 +279,27 @@ final class WebPendantHostController: ObservableObject {
         if server?.isRunning == false {
             startServer()
         }
+    }
+
+    /// Dispatches synthetic pointer/touch/mouse release events inside the WebView
+    /// when iOS moves the app inactive/backgrounded so a held jog button stops immediately.
+    func forceReleaseWebJogButtons() {
+        let releaseJS = """
+        (function() {
+          try {
+            var targets = [document.activeElement, document, window];
+            ['touchend', 'touchcancel', 'pointerup', 'pointercancel', 'mouseup'].forEach(function(type) {
+              targets.forEach(function(t) {
+                if (t && typeof t.dispatchEvent === 'function') {
+                  t.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
+                }
+              });
+            });
+            window.dispatchEvent(new Event('blur'));
+          } catch (e) {}
+        })();
+        """
+        bridge.webView?.evaluateJavaScript(releaseJS, completionHandler: nil)
     }
 
     private static func buildLaunchURL(baseURL: URL) -> URL {

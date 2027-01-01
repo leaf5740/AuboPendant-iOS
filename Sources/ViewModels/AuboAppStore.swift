@@ -134,8 +134,12 @@ final class AuboAppStore: ObservableObject {
 
     func connectController() {
         let trimmedHost = hostAddress.trimmingCharacters(in: .whitespacesAndNewlines)
-        let port = Int(portText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 30000
-        activeTransport.connect(host: trimmedHost.isEmpty ? "127.0.0.1" : trimmedHost, port: port)
+        let host = trimmedHost.isEmpty ? "127.0.0.1" : trimmedHost
+        let port = Int(portText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? controllerSystem.defaultPort
+        if controllerSystem != .simulation {
+            SavedControllerStore.shared.recordConnection(ip: host, port: port, systemType: controllerSystem)
+        }
+        activeTransport.connect(host: host, port: port)
     }
 
     func disconnectController() {
@@ -186,6 +190,11 @@ final class AuboAppStore: ObservableObject {
     func stopJog() {
         activeTransport.stopJog()
         targetPose = snapshot.tcpPose
+    }
+
+    /// Invoked automatically when iOS transitions the app to inactive/background (phone call, lock, swipe home).
+    func emergencyStopJogOnBackground() {
+        activeTransport.stopJog()
     }
 
     func stepMove(_ command: JogCommand) {

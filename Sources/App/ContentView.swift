@@ -1,7 +1,9 @@
 import SwiftUI
+import UIKit
 
 struct ContentView: View {
     @EnvironmentObject private var store: AuboAppStore
+    @Environment(\.scenePhase) private var scenePhase
     @State private var useOfficialWebMode: Bool = WebPendantHostController.bundledWebDistURL != nil
 
     var body: some View {
@@ -12,6 +14,18 @@ struct ContentView: View {
                 }
             } else {
                 nativeSimulatorShell
+            }
+        }
+        .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = true
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                UIApplication.shared.isIdleTimerDisabled = true
+            } else {
+                // Safety: immediately halt any active robot jog if app loses foreground focus
+                UIApplication.shared.isIdleTimerDisabled = false
+                store.emergencyStopJogOnBackground()
             }
         }
     }

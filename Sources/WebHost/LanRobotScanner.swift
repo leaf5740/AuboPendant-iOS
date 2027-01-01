@@ -246,8 +246,13 @@ struct LanRobotScannerSheet: View {
     var onSelectController: ((DiscoveredRobotController) -> Void)? = nil
     let onScanQR: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var savedStore = SavedControllerStore.shared
 
     @State private var manualIP: String = "192.168.1.100"
+    @State private var favoriteAliasTarget: DiscoveredRobotController?
+    @State private var aliasInput: String = ""
+    @State private var showAddFavoriteAlert: Bool = false
+    @State private var manualAlias: String = ""
 
     var body: some View {
         NavigationStack {
@@ -306,6 +311,90 @@ struct LanRobotScannerSheet: View {
                     .padding(.horizontal, 4)
                 }
 
+                // Saved Favorites & Recent Controllers Strip
+                if !savedStore.sortedItems.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Label("常用控制柜收藏与历史", systemImage: "star.fill")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(AuboTheme.brandOrange)
+                            Spacer()
+                            Text("点击一键连接")
+                                .font(.system(size: 10))
+                                .foregroundColor(AuboTheme.textMuted)
+                        }
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(savedStore.sortedItems) { item in
+                                    HStack(spacing: 5) {
+                                        Button {
+                                            UIPasteboard.general.string = item.ip
+                                            savedStore.recordConnection(ip: item.ip, port: item.port, systemType: item.systemType)
+                                            if let onSelectController {
+                                                onSelectController(
+                                                    DiscoveredRobotController(
+                                                        id: item.ip,
+                                                        ip: item.ip,
+                                                        latencyMs: 0,
+                                                        robotInfo: item.alias,
+                                                        systemType: item.systemType,
+                                                        isArcsHttpReady: item.systemType == .arcs
+                                                    )
+                                                )
+                                            } else {
+                                                onSelectIP(item.ip)
+                                            }
+                                            dismiss()
+                                        } label: {
+                                            HStack(spacing: 4) {
+                                                Image(systemName: item.isFavorite ? "star.fill" : "clock")
+                                                    .font(.system(size: 10))
+                                                    .foregroundColor(item.isFavorite ? AuboTheme.brandOrange : AuboTheme.textSecondary)
+                                                VStack(alignment: .leading, spacing: 0) {
+                                                    Text(item.alias)
+                                                        .font(.system(size: 11, weight: .bold))
+                                                        .foregroundColor(AuboTheme.textPrimary)
+                                                    Text("\(item.ip):\(item.port)")
+                                                        .font(.system(size: 9.5, design: .monospaced))
+                                                        .foregroundColor(AuboTheme.textSecondary)
+                                                }
+                                            }
+                                        }
+                                        .buttonStyle(.plain)
+
+                                        Button {
+                                            savedStore.toggleFavorite(id: item.id)
+                                        } label: {
+                                            Image(systemName: item.isFavorite ? "star.slash" : "star")
+                                                .font(.system(size: 10))
+                                                .foregroundColor(AuboTheme.textMuted)
+                                        }
+                                        .buttonStyle(.plain)
+
+                                        Button {
+                                            savedStore.delete(id: item.id)
+                                        } label: {
+                                            Image(systemName: "xmark")
+                                                .font(.system(size: 9, weight: .bold))
+                                                .foregroundColor(AuboTheme.textMuted)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .background(item.isFavorite ? AuboTheme.softOrangeBg : AuboTheme.canvasBackground)
+                                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 7)
+                                            .stroke(item.isFavorite ? AuboTheme.brandOrange.opacity(0.6) : AuboTheme.borderGray, lineWidth: 1)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    .auboCard(padding: 8)
+                }
+
                 // Discovered robots list
                 if scanner.discoveredControllers.isEmpty {
                     VStack(spacing: 8) {
@@ -359,6 +448,18 @@ struct LanRobotScannerSheet: View {
                                         Text("\(ctrl.latencyMs) ms")
                                             .font(.system(size: 11, weight: .semibold, design: .monospaced))
                                             .foregroundColor(AuboTheme.brandOrange)
+                                        Button {
+                                            favoriteAliasTarget = ctrl
+                                            aliasInput = "\(ctrl.systemType == .arcs ? "ARCS" : "PE")-\(ctrl.ip.split(separator: ".").last ?? "")"
+                                        } label: {
+                                            Image(systemName: "star")
+                                                .font(.system(size: 12, weight: .semibold))
+                                                .foregroundColor(AuboTheme.brandOrange)
+                                                .padding(6)
+                                                .background(AuboTheme.softOrangeBg)
+                                                .clipShape(Circle())
+                                        }
+                                        .buttonStyle(.plain)
                                         Text("填入连接")
                                             .font(.system(size: 11, weight: .bold))
                                             .foregroundColor(.white)
@@ -387,10 +488,19 @@ struct LanRobotScannerSheet: View {
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12, design: .monospaced))
                         .keyboardType(.numbersAndPunctuation)
+                    Button("收藏") {
+                        let ip = manualIP.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !ip.isEmpty else { return }
+                        manualAlias = "工位-\(ip.split(separator: ".").last ?? ip)"
+                        showAddFavoriteAlert = true
+                    }
+                    .buttonStyle(AuboNeutralButtonStyle())
+
                     Button("使用此 IP") {
                         let ip = manualIP.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !ip.isEmpty else { return }
                         UIPasteboard.general.string = ip
+                        savedStore.recordConnection(ip: ip, port: 9012, systemType: .arcs)
                         onSelectIP(ip)
                         dismiss()
                     }
@@ -413,6 +523,34 @@ struct LanRobotScannerSheet: View {
             }
         }
         .preferredColorScheme(.light)
+        .alert("收藏常用控制柜", isPresented: Binding(
+            get: { favoriteAliasTarget != nil },
+            set: { if !$0 { favoriteAliasTarget = nil } }
+        )) {
+            TextField("工位备注名（如 1号装配位 i5）", text: $aliasInput)
+            Button("取消", role: .cancel) { favoriteAliasTarget = nil }
+            Button("保存收藏") {
+                if let target = favoriteAliasTarget {
+                    savedStore.saveFavorite(
+                        alias: aliasInput,
+                        ip: target.ip,
+                        port: target.systemType.defaultPort,
+                        systemType: target.systemType
+                    )
+                }
+                favoriteAliasTarget = nil
+            }
+        }
+        .alert("收藏手动 IP", isPresented: $showAddFavoriteAlert) {
+            TextField("工位备注名（如 实验室 i5）", text: $manualAlias)
+            Button("取消", role: .cancel) {}
+            Button("保存收藏") {
+                let ip = manualIP.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !ip.isEmpty {
+                    savedStore.saveFavorite(alias: manualAlias, ip: ip, port: 9012, systemType: .arcs)
+                }
+            }
+        }
         .onAppear {
             if scanner.discoveredControllers.isEmpty && !scanner.isScanning {
                 scanner.startScan()

@@ -227,6 +227,7 @@ final class ArcsTransport: RobotTransport {
         guard currentSnapshot.connectionState.isConnected else { return }
         if lastJogWasCartesian {
             sendRpc(method: "\(robotName).MotionControl.stopLine", params: [3.0, 3.0])
+            sendRpc(method: "\(robotName).MotionControl.stopJoint", params: [3.0])
         } else {
             sendRpc(method: "\(robotName).MotionControl.stopJoint", params: [3.0])
         }

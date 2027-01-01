@@ -2,9 +2,10 @@ import Foundation
 import Network
 
 /// Lightweight local HTTP/1.1 static file server powered by Apple's `Network` framework.
-/// Serves the bundled official AuboStudio web frontend (`web/dist`) over `http://127.0.0.1:<port>`
-/// so ES modules, WebGL, localStorage persistence, and LAN `ws://<robot-ip>:9012` WebSockets
-/// work identically to the official Android AuboStudio WebView without file:// CORS restrictions.
+/// Serves bundled web frontend (`web/dist`) locally on port 18080 (only accepting requests
+/// originating from this device's loopback or own Wi-Fi interface) so ES modules, WebGL,
+/// in-page LAN subnet discovery (`window.location.hostname`), and `ws://<robot-ip>:9012`
+/// WebSockets work smoothly without file:// CORS restrictions.
 final class LocalWebServer {
     private let rootDirectory: URL
     private let preferredPort: UInt16
@@ -26,7 +27,7 @@ final class LocalWebServer {
     func start(completion: @escaping (Result<URL, Error>) -> Void) {
         queue.async { [weak self] in
             guard let self else { return }
-            if self.isRunning, self.activePort > 0, let url = self.baseURL {
+            if self.isRunning, self.activePort > 0, let url = self.preferredLaunchBaseURL {
                 DispatchQueue.main.async { completion(.success(url)) }
                 return
             }
@@ -43,7 +44,15 @@ final class LocalWebServer {
         }
     }
 
-    var baseURL: URL? {
+    /// Uses the device's active Wi-Fi IPv4 when available so the official frontend's built-in
+    /// "IP List" scanner automatically targets the real LAN subnet instead of `127.0.0.x`.
+    var preferredLaunchBaseURL: URL? {
+        guard activePort > 0 else { return nil }
+        let host = LocalNetworkInspector.currentWiFiIPv4() ?? "127.0.0.1"
+        return URL(string: "http://\(host):\(activePort)/")
+    }
+
+    var loopbackBaseURL: URL? {
         guard activePort > 0 else { return nil }
         return URL(string: "http://127.0.0.1:\(activePort)/")
     }
@@ -56,12 +65,13 @@ final class LocalWebServer {
         do {
             let params = NWParameters.tcp
             params.allowLocalEndpointReuse = true
-            params.requiredLocalEndpoint = NWEndpoint.hostPort(
-                host: NWEndpoint.Host("127.0.0.1"),
-                port: NWEndpoint.Port(rawValue: port) ?? .any
-            )
 
-            let newListener = try NWListener(using: params)
+            let newListener: NWListener
+            if port > 0, let nwPort = NWEndpoint.Port(rawValue: port) {
+                newListener = try NWListener(using: params, on: nwPort)
+            } else {
+                newListener = try NWListener(using: params)
+            }
             self.listener = newListener
             var didComplete = false
 
@@ -74,7 +84,7 @@ final class LocalWebServer {
                         self.isRunning = true
                         if !didComplete {
                             didComplete = true
-                            if let url = self.baseURL {
+                            if let url = self.preferredLaunchBaseURL {
                                 DispatchQueue.main.async { completion(.success(url)) }
                             }
                         }
@@ -112,7 +122,25 @@ final class LocalWebServer {
         }
     }
 
+    private func isLocalOrigin(_ endpoint: NWEndpoint) -> Bool {
+        guard case let .hostPort(host, _) = endpoint else { return true }
+        let rawHost = "\(host)"
+        if rawHost == "127.0.0.1" || rawHost == "::1" || rawHost.hasPrefix("127.") || rawHost.contains("::ffff:127.0.0.1") {
+            return true
+        }
+        if let wifiIP = LocalNetworkInspector.currentWiFiIPv4(),
+           rawHost == wifiIP || rawHost.contains(wifiIP) {
+            return true
+        }
+        return false
+    }
+
     private func handle(connection: NWConnection) {
+        // Only serve this device's own WKWebView (reject external LAN clients)
+        guard isLocalOrigin(connection.endpoint) else {
+            connection.cancel()
+            return
+        }
         connection.start(queue: queue)
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, _, error in
             guard let self else {
@@ -168,7 +196,6 @@ final class LocalWebServer {
         if FileManager.default.fileExists(atPath: fileURL.path, isDirectory: &isDir) {
             resolvedURL = isDir.boolValue ? fileURL.appendingPathComponent("index.html") : fileURL
         } else {
-            // SPA fallback to index.html for client-side routes without file extension
             if fileURL.pathExtension.isEmpty {
                 resolvedURL = rootDirectory.appendingPathComponent("index.html")
             } else {
